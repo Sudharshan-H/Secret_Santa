@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Office Secret Santa</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<style>
+:root{--bg:#f3f6f2;--card:#fff;--ink:#12251e;--mut:#5d6f66;--line:#d5e0d9;--red:#c9243a;--kraft:#c9a26b;--kraftd:#a8803f;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1d16;--card:#15291f;--ink:#eef3ee;--mut:#9db3a7;--line:#27402f;--red:#e5475c;--kraft:#b58f58;--kraftd:#8f6d3a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 18px 60px}
+h1,h2{font-family:Fraunces,Georgia,serif;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,8vw,54px);font-weight:800;letter-spacing:-.02em}
+h2{font-size:24px;margin-bottom:6px}
+.sub{color:var(--mut);margin:10px 0 22px;max-width:56ch}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:18px}
+.rule{display:flex;gap:10px;margin-bottom:22px;flex-wrap:wrap}
+.step{padding:5px 12px;border-radius:99px;border:1px solid var(--line);color:var(--mut);font-size:14px}
+.step.on{background:var(--red);border-color:var(--red);color:var(--on);font-weight:600}
+label{display:block;font-weight:600;margin:12px 0 4px}
+input{width:100%;padding:11px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+input:focus-visible,button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button{font:inherit;cursor:pointer;border-radius:9px;border:0;padding:11px 18px;background:var(--red);color:var(--on);font-weight:600;margin-top:14px;margin-right:8px}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.small{margin:0;padding:6px 12px;font-size:14px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.muted{color:var(--mut);font-size:14px}
+.toast{color:var(--red);font-weight:600;margin:8px 0}
+.bar{height:8px;border-radius:9px;background:var(--line);overflow:hidden;margin:10px 0 6px}
+.bar i{display:block;height:100%;background:var(--red)}
+.gift{position:relative;background:var(--kraft);color:#2b1d08;border-radius:8px 8px 16px 16px;padding:46px 22px 24px;margin-bottom:18px;overflow:hidden}
+.gift::before{content:"";position:absolute;left:50%;top:14px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 3px var(--kraftd)}
+.gift::after{content:"";position:absolute;top:0;bottom:0;right:22px;width:14px;background:var(--red);opacity:.9}
+.gift ol{margin:12px 36px 0 0;padding-left:22px}
+.gift li{margin:8px 0;font-size:19px}
+.row{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.row:first-of-type{border-top:0}
+@media (prefers-reduced-motion:no-preference){.gift{animation:pop .45s ease-out}@keyframes pop{from{transform:scale(.96);opacity:0}}}
+</style></head>
+<body><main>
+<div class="top"><h1>Office Secret Santa</h1><span id="who"></span></div>
+<p class="sub">Write three gift ideas. When everyone is done, you get a random colleague’s list without a name on it.</p>
+<div class="rule" id="steps"></div>
+<div id="app"><p class="muted">Loading…</p></div>
+</main>
+<script>
+// ===== Paste your two values from Supabase (Project Settings > API) =====
+const SUPABASE_URL = 'https://hfvmyonivnqxdkqusycq.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_3smC9FTbNnCv5VVgWaxtbA_1TNFVh1z';
+// =======================================================================
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p))a.startsWith('on')?e.addEventListener(a.slice(2),v):a==='class'?e.className=v:e[a]=v;e.append(...k);return e};
+const app=document.getElementById('app'),stepsEl=document.getElementById('steps'),whoEl=document.getElementById('who');
+let sess=null,st=null,mine=null,pairs=null,draft=null,msg='',em='',pw='';
+const rs=n=>'₹'+Number(n||1000).toLocaleString('en-IN');
+const PH=['collect','assigned','reveal'],PN=['1 Wishlists','2 Your list','3 Reveal'];
+const panel=(t,...k)=>$('div',{class:'panel'},$('h2',{},t),...k);
+async function call(fn,args){const r=await sb.rpc(fn,args);if(r.error){msg=r.error.message;render();return null}msg='';return r.data}
+async function load(){
+  const {data}=await sb.auth.getSession();sess=data.session;
+  if(!sess){render();return}
+  st=await call('game_status');
+  if(st&&st.me){
+    mine=st.phase!=='collect'?await call('my_list'):null;
+    pairs=st.phase==='reveal'?await call('reveal_pairs'):null;
+    if(!draft)draft=st.my_items?[...st.my_items]:['','',''];
+  }
+  render();
+}
+function render(){
+  stepsEl.replaceChildren();whoEl.replaceChildren();
+  if(!sess){
+    const p=panel('Sign in',$('p',{class:'muted'},'Use the email and password the organizer sent you.'),
+      $('label',{},'Email'),$('input',{type:'email',value:em,autocomplete:'username',oninput:e=>{em=e.target.value}}),
+      $('label',{},'Password'),$('input',{type:'password',value:pw,autocomplete:'current-password',oninput:e=>{pw=e.target.value}}),
+      $('button',{onclick:async()=>{const r=await sb.auth.signInWithPassword({email:em.trim(),password:pw});if(r.error){msg='Wrong email or password.';render()}else{pw='';msg='';load()}}},'Sign in'));
+    if(msg)p.append($('p',{class:'toast'},msg));app.replaceChildren(p);return}
+  whoEl.append($('button',{class:'alt small',onclick:async()=>{await sb.auth.signOut();sess=st=mine=pairs=draft=null;render()}},'Sign out'));
+  if(!st||!st.me){app.replaceChildren(panel('Not on the list',$('p',{class:'muted'},msg||'This account is not a participant. Ask the organizer.')));return}
+  const ph=st.phase,out=[],org=st.me.is_organizer;
+  stepsEl.replaceChildren(...PN.map((x,i)=>$('span',{class:'step'+(PH[i]===ph?' on':'')},x)));
+  if(ph==='collect'){
+    const f=panel('Hi '+st.me.display_name+', write your three options',$('p',{class:'muted'},'Budget per gift: '+rs(st.budget)+'. Mix prices. Your buyer can pick one, two or all three. Nobody sees whose list is whose.'));
+    [0,1,2].forEach(i=>f.append($('label',{},'Option '+(i+1)),$('input',{value:draft[i],maxLength:90,placeholder:i?'Another idea':'e.g. a good notebook',oninput:e=>{draft[i]=e.target.value}})));
+    f.append($('button',{onclick:async()=>{if(!draft.every(x=>x.trim())){msg='Fill in all three options.';render();return}const r=await call('save_wishlist',{p_items:draft});if(r!==null||!msg){msg='Saved. You can edit until the draw.';await load()}}},st.my_items?'Update my options':'Submit my options'));
+    if(msg)f.append($('p',{class:'toast'},msg));out.push(f);
+    out.push(panel(st.submitted+' of '+st.total+' submitted',$('div',{class:'bar'},$('i',{style:'width:'+Math.round(st.submitted/st.total*100)+'%'})),$('p',{class:'muted'},'The draw opens when everyone is in. Names are not shown.')));
+  }else{
+    out.push(mine?$('div',{class:'gift'},$('h2',{},'Your list to buy from'),$('p',{},'Budget per gift: '+rs(mine.budget)+'. Choose one, two or all three. Keep it secret.'),$('ol',{},...mine.items.map(x=>$('li',{},x)))):panel('No list yet',$('p',{class:'muted'},msg||'Nothing to show.')));
+  }
+  if(ph==='reveal'&&pairs){const p=panel('Who bought for whom');pairs.forEach(r=>p.append($('div',{class:'row'},$('strong',{},r.giver_name),$('span',{class:'muted'},'bought from '+r.receiver_name+'’s list'))));out.push(p)}
+  if(org){
+    const o=panel('Organizer');
+    if(ph==='collect')o.append($('p',{class:'muted'},st.submitted===st.total?'Everyone has submitted.':(st.total-st.submitted)+' still to submit.'),$('button',{disabled:st.submitted!==st.total,onclick:async()=>{await call('run_draw');load()}},'Randomize and assign'));
+    else{if(ph==='assigned')o.append($('button',{onclick:async()=>{await call('reveal_all');load()}},'Reveal everyone'));o.append($('button',{class:'alt',onclick:async()=>{await call('undo_draw');draft=null;load()}},'Undo the draw'))}
+    if(msg&&ph!=='collect')o.append($('p',{class:'toast'},msg));out.push(o);
+  }
+  app.replaceChildren(...out);
+}
+sb.auth.onAuthStateChange((ev,s)=>{if(ev==='SIGNED_OUT'){sess=null;render()}});
+setInterval(()=>{if(sess&&!document.activeElement.matches('input'))load()},20000);
+load();
+</script></body></html>
